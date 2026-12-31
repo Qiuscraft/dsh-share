@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const { createRoot } = require('react-dom/client')
-    const { MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+    const { MarkdownText, extractMarkdownPlainText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const h = React.createElement
 
     const NS = 'dsh-share'
@@ -539,6 +539,8 @@ window.__ModuleLoader__.load({
             const blob = await renderLongImage({
               title: current.title.trim() === '' ? t('image.untitled') : current.title.trim(),
               messages,
+              allMessages: current.messages,
+              sessionId: current.sessionId,
               labels: {
                 badge: t('image.badge'),
                 meta: t('image.meta', { count: messages.length, date }),
@@ -983,6 +985,8 @@ window.__ModuleLoader__.load({
         'margin:0',
         'color-scheme:light',
       ].filter(part => part !== '').join(';')
+      const sprite = document.querySelector('[data-dsh-icon-sprite]')
+      if (sprite !== null) body.appendChild(sprite.cloneNode(true))
       body.appendChild(stageClone)
       html.appendChild(head)
       html.appendChild(body)
@@ -992,8 +996,9 @@ window.__ModuleLoader__.load({
     }
 
     async function captureStage(stage) {
-      const width = EXPORT_WIDTH
-      const height = Math.ceil(stage.getBoundingClientRect().height)
+      const rect = stage.getBoundingClientRect()
+      const width = Math.ceil(rect.width)
+      const height = Math.ceil(rect.height)
       const scale = Math.min(EXPORT_MAX_SCALE, EXPORT_MAX_HEIGHT / Math.max(1, height))
       if (!Number.isFinite(scale) || scale < EXPORT_MIN_SCALE) {
         const error = new Error('The selected content is too long for one image')
@@ -1043,7 +1048,149 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function renderLongImage({ title, messages, labels, markdown }) {
+    function findChatFlow(sessionId) {
+      if (typeof sessionId !== 'string' || sessionId === '') return null
+      let scope = null
+      try {
+        scope = document.querySelector(`[data-conversation-session="${window.CSS.escape(sessionId)}"]`)
+      } catch {
+        return null
+      }
+      if (scope === null) return null
+      const root = scope.querySelector('[data-chat-following-tail]') ?? scope
+      return root.querySelector('[data-chat-flow]')
+    }
+
+    function directChatRows(flow) {
+      return Array.from(flow.querySelectorAll('[data-chat-flow-kind]'))
+        .filter(row => row.closest('[data-chat-flow]') === flow)
+    }
+
+    function isExportMessageRow(row) {
+      const kind = row.getAttribute('data-chat-flow-kind')
+      if (kind === 'user') return true
+      return kind === 'assistant-step' && row.getAttribute('data-chat-group-part') === 'response'
+    }
+
+    function normalizedPlain(text) {
+      let value = String(text)
+      try {
+        value = extractMarkdownPlainText(value)
+      } catch {}
+      return value.replace(/\s+/gu, '')
+    }
+
+    function mapChatRows(messages, rows) {
+      const candidates = rows.filter(isExportMessageRow)
+      if (candidates.length === messages.length) {
+        let aligned = true
+        for (let index = 0; index < messages.length; index++) {
+          const wantsUser = messages[index].role === 'user'
+          const isUser = candidates[index].getAttribute('data-chat-flow-kind') === 'user'
+          if (wantsUser !== isUser) {
+            aligned = false
+            break
+          }
+        }
+        if (aligned) return candidates
+      }
+      const mapped = []
+      let cursor = 0
+      for (const message of messages) {
+        const wantsUser = message.role === 'user'
+        const probe = normalizedPlain(message.text).slice(0, 24)
+        let found = -1
+        for (let index = cursor; index < candidates.length; index++) {
+          const row = candidates[index]
+          const isUser = row.getAttribute('data-chat-flow-kind') === 'user'
+          if (wantsUser !== isUser) continue
+          if (probe !== '' && !(row.innerText ?? '').replace(/\s+/gu, '').includes(probe)) continue
+          found = index
+          break
+        }
+        if (found < 0) return null
+        mapped.push(candidates[found])
+        cursor = found + 1
+      }
+      return mapped
+    }
+
+    function chatLayoutProperties(element) {
+      const computed = getComputedStyle(element)
+      const parts = []
+      for (let index = 0; index < computed.length; index++) {
+        const name = computed[index]
+        if (!/^--dsh-(?:chat|content|code|composer|conversation|font)/u.test(name)) continue
+        parts.push(`${name}:${computed.getPropertyValue(name)}`)
+      }
+      return parts.join(';')
+    }
+
+    function buildChatStage({ sessionId, messages, allMessages }) {
+      const flow = findChatFlow(sessionId)
+      if (flow === null) return null
+      const rows = directChatRows(flow)
+      const candidates = Array.isArray(allMessages) && allMessages.length > 0 ? allMessages : messages
+      const mappedAll = mapChatRows(candidates, rows)
+      if (mappedAll === null) return null
+      const selected = new Set(messages.map(message => message.id))
+      const mapped = candidates
+        .map((message, index) => selected.has(message.id) ? mappedAll[index] : null)
+        .filter(row => row !== null)
+      if (mapped.length === 0) return null
+      const first = rows.indexOf(mapped[0])
+      const last = rows.indexOf(mapped[mapped.length - 1])
+      if (first < 0 || last < first) return null
+      const included = new Set(mapped)
+      for (let index = first; index <= last; index++) {
+        if (rows[index].getAttribute('data-chat-flow-kind') === 'question-reply') included.add(rows[index])
+      }
+      const scroll = flow.parentElement
+      if (scroll === null) return null
+      const width = Math.max(600, Math.round(scroll.getBoundingClientRect().width))
+      const stage = document.createElement('div')
+      stage.className = 'dsh-share-chat-stage'
+      stage.style.cssText = `width:${width}px;background:var(--dsw-alias-bg-base, #fff);${chatLayoutProperties(scroll)}`
+      const scrollClone = scroll.cloneNode(false)
+      scrollClone.removeAttribute('tabindex')
+      scrollClone.style.cssText = [
+        scrollClone.getAttribute('style') ?? '',
+        'overflow:visible',
+        'height:auto',
+        'min-height:0',
+        'max-height:none',
+        'flex:0 0 auto',
+      ].filter(part => part !== '').join(';')
+      const flowClone = flow.cloneNode(false)
+      for (const row of rows) {
+        if (!included.has(row)) continue
+        flowClone.appendChild(row.cloneNode(true))
+      }
+      scrollClone.appendChild(flowClone)
+      stage.appendChild(scrollClone)
+      for (const image of Array.from(stage.querySelectorAll('img'))) image.loading = 'eager'
+      return stage
+    }
+
+    async function renderLongImage({ title, messages, allMessages, labels, markdown, sessionId }) {
+      const chatStage = buildChatStage({ sessionId, messages, allMessages })
+      if (chatStage !== null) {
+        const host = document.createElement('div')
+        host.className = 'dsh-share-stage-host'
+        host.setAttribute('aria-hidden', 'true')
+        host.appendChild(chatStage)
+        document.body.appendChild(host)
+        try {
+          await nextFrame()
+          await nextFrame()
+          try { await document.fonts.ready } catch {}
+          await waitForImages(chatStage)
+          await nextFrame()
+          return await captureStage(chatStage)
+        } finally {
+          host.remove()
+        }
+      }
       const host = document.createElement('div')
       host.className = 'dsh-share-stage-host'
       host.setAttribute('aria-hidden', 'true')
