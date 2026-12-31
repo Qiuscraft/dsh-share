@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Conversation snapshot",
+    "description": "Adds an Export image action to the top-right conversation header, shown as a download icon on phones. Choose which session messages to include and download them as one PNG in chronological order. It only reads committed messages and never changes the conversation."
+  }
+}
