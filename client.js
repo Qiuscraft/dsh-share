@@ -2,6 +2,8 @@ window.__ModuleLoader__.load({
   id: 'dsh-share',
   factory(require) {
     const React = require('react')
+    const { createRoot } = require('react-dom/client')
+    const { MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const h = React.createElement
 
     const NS = 'dsh-share'
@@ -24,6 +26,12 @@ window.__ModuleLoader__.load({
       'dialog.recent': '仅选最近',
       'role.user': '你',
       'role.assistant': 'Agent',
+      'markdown.copy': '复制',
+      'markdown.copied': '已复制',
+      'markdown.code': '代码',
+      'markdown.wrap': '自动换行',
+      'markdown.unwrap': '取消换行',
+      'markdown.footnotes': '脚注',
       'error.load': '读取会话消息失败，请稍后重试。',
       'error.export': '生成长图失败，请稍后重试。',
       'error.tooLong': '所选内容过长，无法生成单张长图，请减少消息后重试。',
@@ -53,6 +61,12 @@ window.__ModuleLoader__.load({
       'dialog.recent': 'Use recent',
       'role.user': 'You',
       'role.assistant': 'Agent',
+      'markdown.copy': 'Copy',
+      'markdown.copied': 'Copied',
+      'markdown.code': 'Code',
+      'markdown.wrap': 'Wrap lines',
+      'markdown.unwrap': 'Do not wrap',
+      'markdown.footnotes': 'Footnotes',
       'error.load': 'Could not load the conversation messages. Try again.',
       'error.export': 'Could not generate the image. Try again.',
       'error.tooLong': 'The selected content is too long for one image. Remove some messages and try again.',
@@ -525,7 +539,6 @@ window.__ModuleLoader__.load({
             const blob = await renderLongImage({
               title: current.title.trim() === '' ? t('image.untitled') : current.title.trim(),
               messages,
-              date,
               labels: {
                 badge: t('image.badge'),
                 meta: t('image.meta', { count: messages.length, date }),
@@ -533,6 +546,7 @@ window.__ModuleLoader__.load({
                 user: t('role.user'),
                 assistant: t('role.assistant'),
               },
+              markdown: markdownLabels(t),
             })
             downloadBlob(blob, makeFilename(t('file.prefix'), current.title, date))
             set({ busy: false, notice: 'exported' })
@@ -575,423 +589,447 @@ window.__ModuleLoader__.load({
     }
 
     // ---------------------------------------------------------------------
-    // Canvas long-image renderer
+    // DOM long-image renderer
     // ---------------------------------------------------------------------
 
-    const IMG = {
-      width: 900,
-      margin: 44,
-      top: 54,
-      radius: 20,
-      cardPad: 28,
-      roleHeight: 30,
-      roleGap: 14,
-      cardGap: 24,
-      bg: '#f2f5fa',
-      ink: '#172033',
-      muted: '#5d6a7c',
-      soft: '#8a95a5',
-      border: '#d9e1ec',
-      userBg: '#f0f6ff',
-      userBorder: '#d3e2ff',
-      userAccent: '#2f6fe4',
-      assistantBg: '#ffffff',
-      assistantBorder: '#dce3ec',
-      assistantAccent: '#1f2937',
-      codeBg: '#f5f7fa',
-      codeBorder: '#e0e6ee',
-      codeInk: '#263244',
-      badgeBg: '#e3edff',
-      badgeInk: '#1e56bd',
-      divider: '#d5dde9',
-      footer: '#7c8798',
-    }
-    const SANS = '"Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif'
-    const MONO = '"Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", "Courier New", monospace'
+    const EXPORT_WIDTH = 900
+    const EXPORT_MAX_SCALE = 2
+    const EXPORT_MAX_HEIGHT = 32000
+    const EXPORT_MIN_SCALE = 0.75
 
-    function font(size, weight = 400, mono = false) {
-      return `${weight} ${size}px ${mono ? MONO : SANS}`
+    const STAGE_CSS = `
+.dsh-share-stage-host {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 900px;
+  opacity: 0;
+  pointer-events: none;
+}
+.dsh-share-stage {
+  box-sizing: border-box;
+  width: 900px;
+  padding: 54px 44px 60px;
+  background:
+    linear-gradient(180deg, #e9f1ff 0, rgba(242, 245, 250, 0) 420px),
+    #f2f5fa;
+  color: #172033;
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  text-align: left;
+}
+.dsh-share-stage * { box-sizing: border-box; }
+.dsh-share-image-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-radius: 17px;
+  background: #e3edff;
+  color: #1e56bd;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.dsh-share-image-badge-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dsh-share-image-title {
+  margin: 26px 0 20px;
+  color: #172033;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 54px;
+  overflow-wrap: anywhere;
+}
+.dsh-share-image-meta {
+  margin: 0 0 22px;
+  color: #5d6a7c;
+  font-size: 20px;
+  line-height: 26px;
+}
+.dsh-share-image-divider {
+  height: 1.5px;
+  background: #d5dde9;
+}
+.dsh-share-image-divider.is-body { margin: 0 0 36px; }
+.dsh-share-image-divider.is-footer { margin: 30px 0 24px; }
+.dsh-share-card {
+  position: relative;
+  margin: 0 0 24px;
+  padding: 28px;
+  border: 1.4px solid #dce3ec;
+  border-radius: 20px;
+  background: #ffffff;
+  overflow: hidden;
+}
+.dsh-share-card:last-of-type { margin-bottom: 0; }
+.dsh-share-card.is-user {
+  border-color: #d3e2ff;
+  background: #f0f6ff;
+  --dsh-share-accent: #2f6fe4;
+}
+.dsh-share-card.is-assistant { --dsh-share-accent: #1f2937; }
+.dsh-share-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 5px;
+  background: var(--dsh-share-accent);
+}
+.dsh-share-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 30px;
+  margin-bottom: 14px;
+}
+.dsh-share-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--dsh-share-accent);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 24px;
+  white-space: nowrap;
+}
+.dsh-share-role-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dsh-share-time {
+  color: #8a95a5;
+  font-size: 15px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.dsh-share-content { min-width: 0; }
+.dsh-share-content > div > :first-child { margin-top: 0; }
+.dsh-share-content > div > :last-child { margin-bottom: 0; }
+.dsh-share-plain {
+  margin: 0;
+  color: var(--dsw-alias-label-primary, #172033);
+  font: var(--dsw-font-markdown-base, 14px/24px "Segoe UI", "Microsoft YaHei", sans-serif);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.dsh-share-image-footer {
+  color: #7c8798;
+  font-size: 17px;
+  line-height: 26px;
+  text-align: center;
+}
+`
+
+    function nextFrame() {
+      return new Promise(resolve => requestAnimationFrame(() => resolve()))
     }
 
-    let segmenter
-    function units(text) {
-      if (segmenter === undefined) {
-        segmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
-          ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-          : null
+    function markdownLabels(t) {
+      return {
+        code: {
+          copyLabel: t('markdown.copy'),
+          copiedLabel: t('markdown.copied'),
+          toolbarLabels: {
+            codeLabel: t('markdown.code'),
+            wrapLabel: t('markdown.wrap'),
+            unwrapLabel: t('markdown.unwrap'),
+          },
+        },
+        footnotes: t('markdown.footnotes'),
       }
-      if (segmenter !== null) {
-        const result = []
-        for (const part of segmenter.segment(text)) result.push(part.segment)
-        return result
-      }
-      return Array.from(text)
     }
 
-    function wrapText(ctx, text, fontSpec, maxWidth) {
-      ctx.font = fontSpec
-      const lines = []
-      const paragraphs = String(text).replace(/\r\n?/g, '\n').split('\n')
-      for (const paragraph of paragraphs) {
-        if (paragraph === '') {
-          lines.push('')
+    // Same local-image rule as the conversation Markdown: an absolute local
+    // image path resolves through the Host file route; everything else stays
+    // inert. Relative paths would need the Session workspace, which this
+    // export does not carry.
+    function localPathMediaUrl(value) {
+      try {
+        const base = document.baseURI
+        if (!/^https?:/u.test(base)) return undefined
+        const path = decodeURIComponent(String(value).split(/[?#]/u)[0] ?? '')
+        if (!/^(?:[A-Za-z]:[\\/]|[\\/])/u.test(path)) return undefined
+        if (/^[/\\]{2}/u.test(path) || /[\u0000-\u001f\u007f]/u.test(path)) return undefined
+        return new URL(`api/file?path=${encodeURIComponent(path)}`, base).href
+      } catch {
+        return undefined
+      }
+    }
+
+    function buildStage({ title, messages, labels, markdown }) {
+      const pathImages = { resolve: localPathMediaUrl }
+      return h('div', { className: 'dsh-share-stage' },
+        h('div', { className: 'dsh-share-image-badge' },
+          h('span', { className: 'dsh-share-image-badge-dot' }),
+          labels.badge,
+        ),
+        h('h1', { className: 'dsh-share-image-title' }, title),
+        h('div', { className: 'dsh-share-image-meta' }, labels.meta),
+        h('div', { className: 'dsh-share-image-divider is-body' }),
+        messages.map((message) => {
+          const isUser = message.role === 'user'
+          const time = formatMessageTime(message.time)
+          return h('article', {
+            key: message.id,
+            className: `dsh-share-card ${isUser ? 'is-user' : 'is-assistant'}`,
+          },
+            h('div', { className: 'dsh-share-card-head' },
+              h('span', { className: 'dsh-share-role' },
+                h('span', { className: 'dsh-share-role-dot' }),
+                isUser ? labels.user : labels.assistant,
+              ),
+              time === '' ? null : h('span', { className: 'dsh-share-time' }, time),
+            ),
+            h('div', { className: 'dsh-share-content' },
+              isUser
+                ? h('div', { className: 'dsh-share-plain' }, message.text)
+                : h(MarkdownText, {
+                    text: message.text,
+                    streaming: false,
+                    labels: markdown,
+                    pathImages,
+                  }),
+            ),
+          )
+        }),
+        h('div', { className: 'dsh-share-image-divider is-footer' }),
+        h('div', { className: 'dsh-share-image-footer' }, labels.footer),
+      )
+    }
+
+    function waitForImages(root) {
+      const images = Array.from(root.querySelectorAll('img'))
+      const pending = images.filter(image => !image.complete)
+      if (pending.length === 0) return Promise.resolve()
+      return new Promise((resolve) => {
+        let remaining = pending.length
+        const timer = setTimeout(resolve, 5000)
+        const settle = () => {
+          remaining -= 1
+          if (remaining > 0) return
+          clearTimeout(timer)
+          resolve()
+        }
+        for (const image of pending) {
+          image.addEventListener('load', settle, { once: true })
+          image.addEventListener('error', settle, { once: true })
+        }
+      })
+    }
+
+    async function waitForCodeHighlight(stage) {
+      if (stage.querySelector('pre') === null) return
+      const deadline = performance.now() + 2500
+      let last = -1
+      let stable = 0
+      while (performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 100))
+        const count = stage.querySelectorAll('pre.shiki').length
+        if (count === last) {
+          stable += 1
+          if (stable >= 2) return
+        } else {
+          last = count
+          stable = 0
+        }
+      }
+    }
+
+    // The conversation's code highlighting and lazy images activate when
+    // they enter the viewport. Slide the hidden stage through the viewport so
+    // the whole selected conversation is authored exactly as Chat shows it.
+    async function settleStage(host, stage) {
+      const viewport = Math.max(300, window.innerHeight || 800)
+      const step = Math.max(200, Math.floor(viewport * 0.8))
+      const total = stage.scrollHeight
+      for (let offset = 0; offset < total; offset += step) {
+        host.style.transform = `translateY(-${offset}px)`
+        await nextFrame()
+        await nextFrame()
+      }
+      host.style.transform = ''
+      await nextFrame()
+      try { await document.fonts.ready } catch {}
+      await waitForImages(stage)
+      await waitForCodeHighlight(stage)
+      await nextFrame()
+      await nextFrame()
+    }
+
+    function collectPageCss() {
+      const parts = []
+      const sheets = [
+        ...Array.from(document.styleSheets),
+        ...Array.from(document.adoptedStyleSheets ?? []),
+      ]
+      for (const sheet of sheets) {
+        let rules
+        try {
+          rules = sheet.cssRules
+        } catch {
           continue
         }
-        const tokens = tokenizeForWrap(paragraph)
+        for (const rule of Array.from(rules)) parts.push(rule.cssText)
+      }
+      return parts.join('\n')
+        // An SVG image cannot load external resources; any leftover reference
+        // would also taint the rasterizing canvas. System fonts still apply.
+        .replace(/@font-face\s*\{[^}]*\}/gi, '')
+        .replace(/url\(\s*(['"]?)(?!data:)[^)]*\)/gi, 'none')
+    }
 
-        let line = ''
-        let width = 0
-        const pushLine = () => {
-          lines.push(line.replace(/\s+$/u, ''))
-          line = ''
-          width = 0
-        }
-        for (const token of tokens) {
-          if (isSpaceUnit(token)) {
-            if (line !== '') {
-              line += token
-              width += ctx.measureText(token).width
-            }
-            continue
+    function copyAttributes(source, target, omit = []) {
+      for (const attribute of Array.from(source.attributes)) {
+        if (attribute.name === 'style' || omit.includes(attribute.name)) continue
+        try {
+          target.setAttribute(attribute.name, attribute.value)
+        } catch {}
+      }
+    }
+
+    function customProperties(element) {
+      const computed = getComputedStyle(element)
+      const parts = []
+      for (let index = 0; index < computed.length; index++) {
+        const name = computed[index]
+        if (name.startsWith('--')) parts.push(`${name}:${computed.getPropertyValue(name)}`)
+      }
+      return parts.join(';')
+    }
+
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error ?? new Error('Could not read image data'))
+        reader.readAsDataURL(blob)
+      })
+    }
+
+    function imageToDataUrl(image) {
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      const context = canvas.getContext('2d')
+      if (context === null) throw new Error('Canvas is unavailable')
+      context.drawImage(image, 0, 0)
+      return canvas.toDataURL('image/png')
+    }
+
+    // An SVG image cannot fetch external resources, so inline every image.
+    async function inlineImages(stage, clone) {
+      const cloneImages = Array.from(clone.querySelectorAll('img'))
+      const liveImages = Array.from(stage.querySelectorAll('img'))
+      await Promise.all(cloneImages.map(async (image, index) => {
+        const source = image.getAttribute('src') ?? ''
+        if (source.startsWith('data:')) return
+        const live = liveImages[index]
+        try {
+          if (live !== undefined && live.complete && live.naturalWidth > 0) {
+            image.setAttribute('src', imageToDataUrl(live))
+            return
           }
-          const tokenWidth = ctx.measureText(token).width
-          if (line !== '' && width + tokenWidth > maxWidth) pushLine()
-          if (line === '' && tokenWidth > maxWidth) {
-            for (const unit of units(token)) {
-              const unitWidth = ctx.measureText(unit).width
-              if (line !== '' && width + unitWidth > maxWidth) pushLine()
-              line += unit
-              width += unitWidth
-            }
-          } else {
-            line += token
-            width += tokenWidth
-          }
-        }
-        if (line !== '') lines.push(line.replace(/\s+$/u, ''))
-      }
-      return lines
+        } catch {}
+        try {
+          const response = await fetch(live?.currentSrc || source, { credentials: 'same-origin' })
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          image.setAttribute('src', await blobToDataUrl(await response.blob()))
+          return
+        } catch {}
+        const fallback = document.createElement('span')
+        fallback.textContent = image.getAttribute('alt') ?? ''
+        image.replaceWith(fallback)
+      }))
     }
 
-    const CLOSING_PUNCTUATION = new Set(Array.from('，。、；：！？）】》」』”’…—,.!?;:%)]}»'))
-    const OPENING_PUNCTUATION = new Set(Array.from('（【《「『“‘([{«'))
-
-    function isSpaceUnit(unit) {
-      return /^\s$/u.test(unit)
+    function buildSvg(stageClone, css, width, height, scale) {
+      const SVG_NS = 'http://www.w3.org/2000/svg'
+      const XHTML_NS = 'http://www.w3.org/1999/xhtml'
+      const svg = document.createElementNS(SVG_NS, 'svg')
+      svg.setAttribute('xmlns', SVG_NS)
+      svg.setAttribute('width', String(Math.round(width * scale)))
+      svg.setAttribute('height', String(Math.round(height * scale)))
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
+      const foreign = document.createElementNS(SVG_NS, 'foreignObject')
+      foreign.setAttribute('x', '0')
+      foreign.setAttribute('y', '0')
+      foreign.setAttribute('width', '100%')
+      foreign.setAttribute('height', '100%')
+      const html = document.createElementNS(XHTML_NS, 'html')
+      copyAttributes(document.documentElement, html)
+      const head = document.createElementNS(XHTML_NS, 'head')
+      const style = document.createElementNS(XHTML_NS, 'style')
+      style.textContent = css
+      head.appendChild(style)
+      const body = document.createElementNS(XHTML_NS, 'body')
+      copyAttributes(document.body, body, ['data-ds-dark-theme'])
+      // The exported image keeps the light palette, independent of the
+      // current page theme, so the fixed-light card design stays readable.
+      body.style.cssText = [
+        document.body.style.cssText,
+        customProperties(document.documentElement),
+        'margin:0',
+        'color-scheme:light',
+      ].filter(part => part !== '').join(';')
+      body.appendChild(stageClone)
+      html.appendChild(head)
+      html.appendChild(body)
+      foreign.appendChild(html)
+      svg.appendChild(foreign)
+      return new XMLSerializer().serializeToString(svg)
     }
 
-    function tokenizeForWrap(paragraph) {
-      const tokens = []
-      let buffer = ''
-      const flush = () => {
-        if (buffer !== '') {
-          tokens.push(buffer)
-          buffer = ''
-        }
+    async function captureStage(stage) {
+      const width = EXPORT_WIDTH
+      const height = Math.ceil(stage.getBoundingClientRect().height)
+      const scale = Math.min(EXPORT_MAX_SCALE, EXPORT_MAX_HEIGHT / Math.max(1, height))
+      if (!Number.isFinite(scale) || scale < EXPORT_MIN_SCALE) {
+        const error = new Error('The selected content is too long for one image')
+        error.code = 'TOO_LONG'
+        throw error
       }
-      for (const unit of units(paragraph)) {
-        if (isSpaceUnit(unit)) {
-          flush()
-          tokens.push(unit)
-          continue
-        }
-        if (CLOSING_PUNCTUATION.has(unit)) {
-          if (buffer !== '') {
-            buffer += unit
-          } else if (tokens.length > 0 && !isSpaceUnit(tokens[tokens.length - 1])) {
-            tokens[tokens.length - 1] += unit
-          } else {
-            buffer = unit
-          }
-          continue
-        }
-        if (OPENING_PUNCTUATION.has(unit)) {
-          flush()
-          buffer = unit
-          continue
-        }
-        if (isCjkLike(unit)) {
-          if (buffer !== '' && Array.from(buffer).every(char => OPENING_PUNCTUATION.has(char))) {
-            tokens.push(buffer + unit)
-            buffer = ''
-          } else {
-            flush()
-            tokens.push(unit)
-          }
-          continue
-        }
-        buffer += unit
+      const css = collectPageCss()
+      const clone = stage.cloneNode(true)
+      await inlineImages(stage, clone)
+      const markup = buildSvg(clone, css, width, height, scale)
+      // A blob: SVG with foreignObject taints the canvas in Chromium; a data:
+      // SVG does not, so encode the self-contained document as base64.
+      const bytes = new TextEncoder().encode(markup)
+      let binary = ''
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
       }
-      flush()
-      return tokens
-    }
-
-    function isCjkLike(unit) {
-      const first = unit.codePointAt(0) ?? 0
-      return (first >= 0x2e80 && first <= 0x9fff)
-        || (first >= 0xf900 && first <= 0xfaff)
-        || (first >= 0xff00 && first <= 0xffef)
-    }
-
-    function cleanInline(text) {
-      return String(text)
-        .replace(/!\[([^\]]*)\]\([^)]*\)/g, '[$1]')
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-        .replace(/`([^`]+)`/g, '$1')
-        .replace(/\*\*([^*]+)\*\*/g, '$1')
-        .replace(/__([^_]+)__/g, '$1')
-        .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
-        .replace(/~~([^~]+)~~/g, '$1')
-        .replace(/<br\s*\/?>/gi, '\n')
-    }
-
-    function layoutBlocks(ctx, source, maxWidth) {
-      const blocks = []
-      let cursor = 0
-      const add = (block) => {
-        block.top = cursor
-        blocks.push(block)
-        cursor += block.height
-      }
-      const gap = (height) => {
-        if (blocks.length > 0) cursor += height
-      }
-
-      const rawLines = String(source).replace(/\r\n?/g, '\n').split('\n')
-      let index = 0
-      while (index < rawLines.length) {
-        const raw = rawLines[index]
-        const line = raw.replace(/\t/g, '  ')
-
-        if (line.trim() === '') {
-          gap(12)
-          index++
-          continue
-        }
-
-        const fence = /^\s*(`{3,}|~{3,})\s*([^\s`]*)?/.exec(line)
-        if (fence !== null) {
-          index++
-          const code = []
-          const closing = new RegExp(`^\\s*${fence[1][0] === '`' ? '`' : '~'}{${fence[1].length},}\\s*$`)
-          while (index < rawLines.length && !closing.test(rawLines[index])) {
-            code.push(rawLines[index].replace(/\t/g, '  '))
-            index++
-          }
-          if (index < rawLines.length) index++
-          const codeFont = font(18, 400, true)
-          const wrapped = []
-          for (const codeLine of (code.length > 0 ? code : [''])) {
-            for (const wrappedLine of wrapText(ctx, codeLine, codeFont, maxWidth - 36)) wrapped.push(wrappedLine)
-          }
-          const pad = 18
-          const lineHeight = 28
-          const boxHeight = pad * 2 + Math.max(1, wrapped.length) * lineHeight
-          add({
-            type: 'code',
-            lines: wrapped,
-            font: codeFont,
-            lineHeight,
-            pad,
-            boxHeight,
-            height: boxHeight + 14,
-          })
-          continue
-        }
-
-        let match = /^\s{0,3}(#{1,6})\s+(.*)$/.exec(line)
-        if (match !== null) {
-          const level = match[1].length
-          const size = level === 1 ? 32 : level === 2 ? 28 : 26
-          const headingFont = font(size, 600)
-          const wrapped = wrapText(ctx, cleanInline(match[2]), headingFont, maxWidth)
-          const lineHeight = Math.round(size * 1.45)
-          add({
-            type: 'text',
-            lines: wrapped,
-            font: headingFont,
-            lineHeight,
-            padTop: 4,
-            color: IMG.ink,
-            height: wrapped.length * lineHeight + 12,
-          })
-          index++
-          continue
-        }
-
-        if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
-          add({ type: 'rule', height: 30 })
-          index++
-          continue
-        }
-
-        match = /^(\s*)[-*+]\s+(.*)$/.exec(line)
-        if (match !== null) {
-          const depth = Math.min(2, Math.floor(match[1].length / 2))
-          const indent = 28 + depth * 20
-          const bodyFont = font(24)
-          const wrapped = wrapText(ctx, cleanInline(match[2]), bodyFont, maxWidth - indent)
-          const lineHeight = 38
-          add({
-            type: 'list',
-            marker: '•',
-            lines: wrapped,
-            font: bodyFont,
-            lineHeight,
-            indent,
-            color: IMG.ink,
-            height: wrapped.length * lineHeight,
-          })
-          index++
-          continue
-        }
-
-        match = /^(\s*)(\d+)[.)]\s+(.*)$/.exec(line)
-        if (match !== null) {
-          const indent = 28
-          const bodyFont = font(24)
-          const wrapped = wrapText(ctx, cleanInline(match[3]), bodyFont, maxWidth - indent)
-          const lineHeight = 38
-          add({
-            type: 'list',
-            marker: `${match[2]}.`,
-            lines: wrapped,
-            font: bodyFont,
-            lineHeight,
-            indent,
-            color: IMG.ink,
-            height: wrapped.length * lineHeight,
-          })
-          index++
-          continue
-        }
-
-        match = /^\s*>\s?(.*)$/.exec(line)
-        if (match !== null) {
-          const bodyFont = font(24)
-          const wrapped = wrapText(ctx, cleanInline(match[1]), bodyFont, maxWidth - 28)
-          const lineHeight = 38
-          add({
-            type: 'quote',
-            lines: wrapped,
-            font: bodyFont,
-            lineHeight,
-            color: IMG.muted,
-            height: Math.max(1, wrapped.length) * lineHeight,
-          })
-          index++
-          continue
-        }
-
-        if (/^\s*\|.*\|\s*$/.test(line)) {
-          if (/^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(line)) {
-            index++
-            continue
-          }
-          const tableFont = font(18, 400, true)
-          const wrapped = wrapText(ctx, cleanInline(line).replace(/\s*\|\s*/g, '  |  '), tableFont, maxWidth)
-          const lineHeight = 28
-          add({
-            type: 'table',
-            lines: wrapped,
-            font: tableFont,
-            lineHeight,
-            color: IMG.ink,
-            height: Math.max(1, wrapped.length) * lineHeight,
-          })
-          index++
-          continue
-        }
-
-        const bodyFont = font(24)
-        const wrapped = wrapText(ctx, cleanInline(line), bodyFont, maxWidth)
-        add({
-          type: 'text',
-          lines: wrapped,
-          font: bodyFont,
-          lineHeight: 38,
-          padTop: 0,
-          color: IMG.ink,
-          height: wrapped.length * 38,
-        })
-        index++
-      }
-
-      return { blocks, height: cursor }
-    }
-
-    function roundedRect(ctx, x, y, width, height, radius) {
-      const r = Math.min(radius, width / 2, height / 2)
-      ctx.beginPath()
-      ctx.moveTo(x + r, y)
-      ctx.arcTo(x + width, y, x + width, y + height, r)
-      ctx.arcTo(x + width, y + height, x, y + height, r)
-      ctx.arcTo(x, y + height, x, y, r)
-      ctx.arcTo(x, y, x + width, y, r)
-      ctx.closePath()
-    }
-
-    function drawBlocks(ctx, layout, x, y, width) {
-      for (const block of layout.blocks) {
-        const top = y + block.top
-        if (block.type === 'rule') {
-          ctx.fillStyle = IMG.divider
-          ctx.fillRect(x, top + 14, width, 1.5)
-          continue
-        }
-        if (block.type === 'code') {
-          roundedRect(ctx, x, top, width, block.boxHeight, 12)
-          ctx.fillStyle = IMG.codeBg
-          ctx.fill()
-          ctx.strokeStyle = IMG.codeBorder
-          ctx.lineWidth = 1.2
-          ctx.stroke()
-          ctx.font = block.font
-          ctx.fillStyle = IMG.codeInk
-          ctx.textBaseline = 'top'
-          block.lines.forEach((line, lineIndex) => {
-            ctx.fillText(line, x + block.pad, top + block.pad + lineIndex * block.lineHeight)
-          })
-          continue
-        }
-        if (block.type === 'quote') {
-          ctx.fillStyle = IMG.userAccent
-          ctx.globalAlpha = 0.55
-          roundedRect(ctx, x, top, 3.5, block.height, 1.75)
-          ctx.fill()
-          ctx.globalAlpha = 1
-          ctx.font = block.font
-          ctx.fillStyle = block.color
-          ctx.textBaseline = 'top'
-          block.lines.forEach((line, lineIndex) => {
-            ctx.fillText(line, x + 22, top + lineIndex * block.lineHeight)
-          })
-          continue
-        }
-        if (block.type === 'list') {
-          ctx.font = block.font
-          ctx.fillStyle = block.color
-          ctx.textBaseline = 'top'
-          if (block.marker === '•') {
-            ctx.beginPath()
-            ctx.arc(x + block.indent - 14, top + 14, 3.4, 0, Math.PI * 2)
-            ctx.fill()
-          } else {
-            ctx.fillText(block.marker, x + block.indent - 28, top)
-          }
-          block.lines.forEach((line, lineIndex) => {
-            ctx.fillText(line, x + block.indent, top + lineIndex * block.lineHeight)
-          })
-          continue
-        }
-        ctx.font = block.font
-        ctx.fillStyle = block.type === 'table' ? IMG.muted : block.color
-        ctx.textBaseline = 'top'
-        const padTop = block.padTop ?? 0
-        block.lines.forEach((line, lineIndex) => {
-          ctx.fillText(line, x, top + padTop + lineIndex * block.lineHeight)
-        })
-      }
+      const image = new Image()
+      image.decoding = 'sync'
+      await new Promise((resolve, reject) => {
+        image.onload = () => resolve()
+        image.onerror = () => reject(new Error('Could not rasterize the exported document'))
+        image.src = `data:image/svg+xml;base64,${btoa(binary)}`
+      })
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(width * scale)
+      canvas.height = Math.round(height * scale)
+      const context = canvas.getContext('2d')
+      if (context === null) throw new Error('Canvas is unavailable')
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      return await new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob === null) reject(new Error('Could not encode the image'))
+          else resolve(blob)
+        }, 'image/png')
+      })
     }
 
     function formatMessageTime(time) {
@@ -1005,184 +1043,26 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function renderLongImage({ title, messages, date, labels }) {
-      const measureCanvas = document.createElement('canvas')
-      const measure = measureCanvas.getContext('2d')
-      if (measure === null) return Promise.reject(new Error('Canvas is unavailable'))
-
-      const width = IMG.width
-      const margin = IMG.margin
-      const contentWidth = width - margin * 2
-      const innerWidth = contentWidth - IMG.cardPad * 2
-
-      // Header layout
-      let cursor = IMG.top
-      const badgeFont = font(17, 600)
-      measure.font = badgeFont
-      const badgeWidth = Math.ceil(measure.measureText(labels.badge).width) + 34
-      const badge = { y: cursor, width: badgeWidth, height: 34, text: labels.badge, font: badgeFont }
-      cursor += badge.height + 26
-
-      const titleFont = font(40, 700)
-      const titleLines = wrapText(measure, title, titleFont, contentWidth)
-      const titleHeight = titleLines.length * 54
-      const titleTop = cursor
-      cursor += titleHeight + 20
-
-      const metaFont = font(20)
-      const metaTop = cursor
-      cursor += 26 + 22
-
-      const dividerY = cursor
-      cursor += 36
-
-      // Message cards
-      const cards = []
-      for (let i = 0; i < messages.length; i++) {
-        const message = messages[i]
-        const pad = IMG.cardPad
-        const blockLayout = layoutBlocks(measure, message.text, innerWidth)
-        const roleTop = pad
-        const bodyTop = roleTop + IMG.roleHeight + IMG.roleGap
-        const cardHeight = pad * 2 + IMG.roleHeight + IMG.roleGap + blockLayout.height
-        cards.push({
-          message,
-          cardY: cursor,
-          cardHeight,
-          roleTop,
-          bodyTop,
-          blocks: blockLayout,
-        })
-        cursor += cardHeight
-        if (i < messages.length - 1) cursor += IMG.cardGap
-      }
-
-      cursor += 30
-      const footerLineY = cursor
-      cursor += 24
-      const footerTop = cursor
-      cursor += 26 + 38
-
-      const height = cursor
-      const scale = Math.min(2, 32000 / height)
-      if (!Number.isFinite(scale) || scale < 0.75) {
-        const error = new Error('The selected content is too long for one image')
-        error.code = 'TOO_LONG'
-        return Promise.reject(error)
-      }
-
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.round(width * scale)
-      canvas.height = Math.round(height * scale)
-      const ctx = canvas.getContext('2d')
-      if (ctx === null) return Promise.reject(new Error('Canvas is unavailable'))
-      ctx.scale(scale, scale)
-      ctx.imageSmoothingEnabled = true
-      ctx.imageSmoothingQuality = 'high'
-      ctx.textBaseline = 'top'
-
-      // Background with a soft blue wash at the top.
-      ctx.fillStyle = IMG.bg
-      ctx.fillRect(0, 0, width, height)
-      const wash = ctx.createLinearGradient(0, 0, 0, Math.min(420, height))
-      wash.addColorStop(0, '#e9f1ff')
-      wash.addColorStop(1, 'rgba(242, 245, 250, 0)')
-      ctx.fillStyle = wash
-      ctx.fillRect(0, 0, width, Math.min(420, height))
-
-      // Badge
-      roundedRect(ctx, margin, badge.y, badge.width, badge.height, 17)
-      ctx.fillStyle = IMG.badgeBg
-      ctx.fill()
-      ctx.fillStyle = IMG.badgeInk
-      ctx.beginPath()
-      ctx.arc(margin + 16, badge.y + 17, 4, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.font = badge.font
-      ctx.fillStyle = IMG.badgeInk
-      ctx.fillText(badge.text, margin + 27, badge.y + 7)
-
-      // Title
-      ctx.font = titleFont
-      ctx.fillStyle = IMG.ink
-      titleLines.forEach((line, lineIndex) => {
-        ctx.fillText(line, margin, titleTop + lineIndex * 54)
-      })
-
-      // Meta and divider
-      ctx.font = metaFont
-      ctx.fillStyle = IMG.muted
-      ctx.fillText(labels.meta, margin, metaTop)
-      ctx.fillStyle = IMG.divider
-      ctx.fillRect(margin, dividerY, contentWidth, 1.5)
-
-      // Cards
-      for (const card of cards) {
-        const isUser = card.message.role === 'user'
-        const cardBg = isUser ? IMG.userBg : IMG.assistantBg
-        const cardBorder = isUser ? IMG.userBorder : IMG.assistantBorder
-        const accent = isUser ? IMG.userAccent : IMG.assistantAccent
-        const x = margin
-        const y = card.cardY
-        const w = contentWidth
-        const hgt = card.cardHeight
-
-        roundedRect(ctx, x, y, w, hgt, IMG.radius)
-        ctx.fillStyle = cardBg
-        ctx.fill()
-
-        // Accent rail, clipped to the card shape.
-        ctx.save()
-        roundedRect(ctx, x, y, w, hgt, IMG.radius)
-        ctx.clip()
-        ctx.fillStyle = accent
-        ctx.fillRect(x, y, 5, hgt)
-        ctx.restore()
-
-        roundedRect(ctx, x, y, w, hgt, IMG.radius)
-        ctx.strokeStyle = cardBorder
-        ctx.lineWidth = 1.4
-        ctx.stroke()
-
-        // Role row
-        const roleY = y + card.roleTop
-        ctx.fillStyle = accent
-        ctx.beginPath()
-        ctx.arc(x + IMG.cardPad + 5, roleY + 14, 4.5, 0, Math.PI * 2)
-        ctx.fill()
-
-        ctx.font = font(18, 700)
-        ctx.fillStyle = accent
-        ctx.fillText(isUser ? labels.user : labels.assistant, x + IMG.cardPad + 20, roleY + 3)
-
-        const timeText = formatMessageTime(card.message.time)
-        if (timeText !== '') {
-          ctx.font = font(15)
-          ctx.fillStyle = IMG.soft
-          ctx.textAlign = 'right'
-          ctx.fillText(timeText, x + w - IMG.cardPad, roleY + 6)
-          ctx.textAlign = 'left'
+    async function renderLongImage({ title, messages, labels, markdown }) {
+      const host = document.createElement('div')
+      host.className = 'dsh-share-stage-host'
+      host.setAttribute('aria-hidden', 'true')
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      try {
+        root.render(buildStage({ title, messages, labels, markdown }))
+        let stage = null
+        for (let attempt = 0; attempt < 60 && stage === null; attempt++) {
+          await nextFrame()
+          stage = host.querySelector('.dsh-share-stage')
         }
-
-        // Body
-        drawBlocks(ctx, card.blocks, x + IMG.cardPad, y + card.bodyTop, innerWidth)
+        if (stage === null) throw new Error('The export stage did not render')
+        await settleStage(host, stage)
+        return await captureStage(stage)
+      } finally {
+        root.unmount()
+        host.remove()
       }
-
-      // Footer
-      ctx.fillStyle = IMG.divider
-      ctx.fillRect(margin, footerLineY, contentWidth, 1.2)
-      ctx.font = font(17)
-      ctx.fillStyle = IMG.footer
-      ctx.textAlign = 'center'
-      ctx.fillText(labels.footer, width / 2, footerTop)
-      ctx.textAlign = 'left'
-
-      return new Promise((resolve, reject) => {
-        canvas.toBlob((blob) => {
-          if (blob === null) reject(new Error('Could not encode the image'))
-          else resolve(blob)
-        }, 'image/png')
-      })
     }
 
     // ---------------------------------------------------------------------
@@ -1445,7 +1325,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           const style = document.createElement('style')
           style.dataset.dshShare = 'true'
-          style.textContent = CSS
+          style.textContent = CSS + STAGE_CSS
           document.head.appendChild(style)
           return () => { style.remove() }
         }, 'dsh-share: styles')
