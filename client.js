@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const { createRoot } = require('react-dom/client')
-    const { MarkdownText, extractMarkdownPlainText, IconDownloadOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+    const { MarkdownText, extractMarkdownPlainText, IconScreenshotOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const h = React.createElement
 
     const NS = 'dsh-share'
@@ -1453,7 +1453,7 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
           name: 'contextMenu.icon',
           key: 'dsh-share.export',
-        }, IconDownloadOutlineRegular))
+        }, IconScreenshotOutlineRegular))
 
         ctx.effect(() => ctx.contextMenus.register({
           id: 'dsh-share.export',
