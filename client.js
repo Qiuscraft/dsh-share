@@ -84,19 +84,13 @@ window.__ModuleLoader__.load({
   align-items: center;
   justify-content: center;
   flex: none;
-  gap: 5px;
-  min-width: 28px;
+  width: 28px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
   cursor: pointer;
   transition: color .15s ease, background-color .15s ease;
 }
@@ -421,8 +415,6 @@ window.__ModuleLoader__.load({
   .dsh-share-list { padding: 4px 6px 6px; }
   .dsh-share-foot { padding: 12px 18px 16px; flex-wrap: wrap; gap: 10px 16px; }
   .dsh-share-foot-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
-  .dsh-share-header-button { width: 28px; min-width: 28px; padding: 0; }
-  .dsh-share-header-label { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dsh-share-spinner { animation-duration: 2.4s; }
@@ -1278,7 +1270,6 @@ window.__ModuleLoader__.load({
         title: t('button.title'),
       },
         h(DownloadIcon),
-        h('span', { className: 'dsh-share-header-label' }, t('button')),
       )
     }
 
