@@ -3,13 +3,12 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const { createRoot } = require('react-dom/client')
-    const { MarkdownText, extractMarkdownPlainText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+    const { MarkdownText, extractMarkdownPlainText, IconDownloadOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const h = React.createElement
 
     const NS = 'dsh-share'
     const zh = {
-      'button': '导出长图',
-      'button.title': '勾选会话消息并导出为 PNG 长图',
+      'menu.export': '导出长图',
       'dialog.title': '导出对话长图',
       'dialog.description': '勾选要包含的消息，将按时间顺序生成一张 PNG 长图。',
       'dialog.hintRecent': '消息较多，当前只选中了最近的部分；可以继续勾选。',
@@ -43,8 +42,7 @@ window.__ModuleLoader__.load({
       'file.prefix': '对话长图',
     }
     const en = {
-      'button': 'Export image',
-      'button.title': 'Choose conversation messages and export them as a PNG image',
+      'menu.export': 'Export long image',
       'dialog.title': 'Export conversation image',
       'dialog.description': 'Choose the messages to include. They will be rendered top to bottom as one PNG.',
       'dialog.hintRecent': 'This conversation is long, so only recent messages are selected. You can add more.',
@@ -79,34 +77,6 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.dsh-share-header-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  cursor: pointer;
-  transition: color .15s ease, background-color .15s ease;
-}
-.dsh-share-header-button:hover {
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-brand-primary);
-}
-.dsh-share-header-button:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 1px;
-}
-.dsh-share-header-button svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
-}
 .dsh-share-backdrop {
   position: fixed;
   inset: 0;
@@ -418,7 +388,6 @@ window.__ModuleLoader__.load({
 }
 @media (prefers-reduced-motion: reduce) {
   .dsh-share-spinner { animation-duration: 2.4s; }
-  .dsh-share-header-button { transition: none; }
   .dsh-share-backdrop, .dsh-share-dialog { animation: none; }
 }
 `
@@ -1238,18 +1207,6 @@ window.__ModuleLoader__.load({
     // React UI
     // ---------------------------------------------------------------------
 
-    function DownloadIcon() {
-      return h('svg', {
-        viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': true,
-        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6,
-        strokeLinecap: 'round', strokeLinejoin: 'round',
-      },
-        h('path', { d: 'M8 2.5v8.3' }),
-        h('path', { d: 'm4.7 7.6 3.3 3.3 3.3-3.3' }),
-        h('path', { d: 'M2.8 13.2h10.4' }),
-      )
-    }
-
     function CloseIcon() {
       return h('svg', {
         viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true,
@@ -1257,19 +1214,6 @@ window.__ModuleLoader__.load({
       },
         h('path', { d: 'm3.5 3.5 9 9' }),
         h('path', { d: 'm12.5 3.5-9 9' }),
-      )
-    }
-
-    function ShareHeaderTrigger({ sessionId, controller, t }) {
-      return h('button', {
-        type: 'button',
-        className: 'dsh-share-header-button',
-        onClick: () => controller.open(sessionId),
-        'aria-haspopup': 'dialog',
-        'aria-label': t('button'),
-        title: t('button.title'),
-      },
-        h(DownloadIcon),
       )
     }
 
@@ -1489,7 +1433,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'contextMenus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-share: dictionaries')
         const t = ctx.locale.bind(NS)
@@ -1506,11 +1450,23 @@ window.__ModuleLoader__.load({
           return () => { style.remove() }
         }, 'dsh-share: styles')
 
-        ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-          name: 'conversation.session.header.utilities',
-          id: 'dsh-share-export-header',
-          order: 10,
-        }, props => h(ShareHeaderTrigger, { sessionId: props.sessionId, controller, t })))
+        ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+          name: 'contextMenu.icon',
+          key: 'dsh-share.export',
+        }, IconDownloadOutlineRegular))
+
+        ctx.effect(() => ctx.contextMenus.register({
+          id: 'dsh-share.export',
+          target: 'sessionHeader',
+          order: 150,
+          observe: () => [ctx.locale],
+          resolve: ({ sessionId }) => [{
+            id: 'export',
+            label: t('menu.export'),
+            icon: { key: 'dsh-share.export' },
+            run: () => controller.open(sessionId),
+          }],
+        }), 'dsh-share: header menu')
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',

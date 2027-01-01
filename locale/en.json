@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Conversation snapshot",
-    "description": "Adds a download icon to the top-right conversation header (icon only). Choose which session messages to include and download them as one PNG in chronological order. It only reads committed messages and never changes the conversation."
+    "description": "Adds an Export long image entry to the conversation header's More menu. Choose which session messages to include and download them as one PNG in chronological order. It only reads committed messages and never changes the conversation."
   }
 }
