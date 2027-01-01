@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const { createRoot } = require('react-dom/client')
-    const { MarkdownText, extractMarkdownPlainText, IconScreenshotOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+    const { MarkdownText, extractMarkdownPlainText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const h = React.createElement
 
     const NS = 'dsh-share'
@@ -1217,6 +1217,27 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function ExportImageIcon(props) {
+      const size = props?.size ?? 16
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: size,
+        height: size,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.25,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+      },
+        h('path', { d: 'M8 3.5H4.5C3.67 3.5 3 4.17 3 5V12.5C3 13.33 3.67 14 4.5 14H10.5C11.33 14 12 13.33 12 12.5V9' }),
+        h('path', { d: 'M4.2 11.8 6 10l1.4 1.3L9.1 9.6' }),
+        h('circle', { cx: 5.8, cy: 6.9, r: 0.8 }),
+        h('path', { d: 'M9.4 6.6 13.8 2.2' }),
+        h('path', { d: 'M10.4 2.2h3.4v3.4' }),
+      )
+    }
+
     function ShareDialog({ controller, t }) {
       const state = useShareState(controller)
       const dialogRef = React.useRef(null)
@@ -1453,7 +1474,7 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
           name: 'contextMenu.icon',
           key: 'dsh-share.export',
-        }, IconScreenshotOutlineRegular))
+        }, ExportImageIcon))
 
         ctx.effect(() => ctx.contextMenus.register({
           id: 'dsh-share.export',
